@@ -17,10 +17,13 @@ public class SafetyValidator {
         }
 
         return location.getWorld().getChunkAtAsync(location.getBlockX() >> 4, location.getBlockZ() >> 4, false)
-                .thenApply(chunk -> {
+                .thenCompose(chunk -> {
                     if (chunk == null)
-                        return false;
-                    return isLocationSafeInternal(location, chunk);
+                        return CompletableFuture.completedFuture(false);
+                    // The chunk future may complete on a thread that does not own the location (Folia). Block reads
+                    // run on the owning region; on Spigot/Paper this is an inline call.
+                    return JustRTP.getInstance().getFoliaScheduler()
+                            .supplyAtLocation(location, () -> isLocationSafeInternal(location, chunk));
                 })
                 .exceptionally(ex -> {
                     JustRTP.getInstance().getLogger().warning("Error checking safety async: " + ex.getMessage());
