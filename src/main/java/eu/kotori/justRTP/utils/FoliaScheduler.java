@@ -9,6 +9,9 @@ import org.bukkit.Chunk;
 import org.bukkit.Location;
 import org.bukkit.entity.Entity;
 
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
+
 public class FoliaScheduler {
     private final JustRTP plugin;
     private static boolean IS_FOLIA = false;
@@ -91,6 +94,35 @@ public class FoliaScheduler {
         } catch (Throwable e) {
             try { task.run(); } catch (Throwable ignored) {}
         }
+    }
+
+    /**
+     * Runs a read that needs the region owning {@code location} (block/world state) and completes the returned
+     * future with its result or its exception. Non-Folia: runs inline on the calling thread, unchanged behaviour.
+     * Folia: runs on the owning region's thread. If the region scheduler rejects the task (plugin disabled, region
+     * retired) the future completes exceptionally instead of running the read on a foreign thread or never completing.
+     */
+    public <T> CompletableFuture<T> supplyAtLocation(Location location, Supplier<T> read) {
+        CompletableFuture<T> result = new CompletableFuture<>();
+        Runnable body = () -> {
+            try {
+                result.complete(read.get());
+            } catch (Throwable t) {
+                result.completeExceptionally(t);
+            }
+        };
+        if (!IS_FOLIA) {
+            body.run();
+            return result;
+        }
+        try {
+            if (Bukkit.getRegionScheduler().run(plugin, location, t -> body.run()) == null) {
+                result.completeExceptionally(new IllegalStateException("Region task rejected at " + location));
+            }
+        } catch (Throwable t) {
+            result.completeExceptionally(t);
+        }
+        return result;
     }
 
     public CancellableTask runTimerAtLocation(Location location, Runnable task, long delayTicks, long periodTicks) {

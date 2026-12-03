@@ -535,23 +535,27 @@ public class RTPZoneManager {
     }
 
     private CompletableFuture<Location> findSafeYAtLocationAsync(World world, int x, int z) {
-        return world.getChunkAtAsync(x >> 4, z >> 4, false).thenApply(chunk -> {
+        return world.getChunkAtAsync(x >> 4, z >> 4, false).thenCompose(chunk -> {
             if (chunk == null)
-                return null;
+                return CompletableFuture.<Location>completedFuture(null);
 
-            World.Environment env = world.getEnvironment();
-            int lx = x & 15;
-            int lz = z & 15;
+            // Block and highest-Y reads must run on the region that owns (x, z); the chunk future may complete elsewhere.
+            Location column = new Location(world, x + 0.5, 64, z + 0.5);
+            return plugin.getFoliaScheduler().supplyAtLocation(column, () -> {
+                World.Environment env = world.getEnvironment();
+                int lx = x & 15;
+                int lz = z & 15;
 
-            switch (env) {
-                case NETHER:
-                    return findSafeYInNether(world, chunk, lx, lz, x, z);
-                case THE_END:
-                    return findSafeYInEnd(world, chunk, lx, lz, x, z);
-                case NORMAL:
-                default:
-                    return findSafeYInOverworld(world, chunk, lx, lz, x, z);
-            }
+                switch (env) {
+                    case NETHER:
+                        return findSafeYInNether(world, chunk, lx, lz, x, z);
+                    case THE_END:
+                        return findSafeYInEnd(world, chunk, lx, lz, x, z);
+                    case NORMAL:
+                    default:
+                        return findSafeYInOverworld(world, chunk, lx, lz, x, z);
+                }
+            });
         });
     }
 
